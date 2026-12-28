@@ -94,7 +94,7 @@
           async (textoLido) => {
             await pararScanner();
             document.getElementById('cpfInput').value = textoLido;
-            executarConsulta(textoLido);
+            executarConsulta(textoLido, 'QR');
           },
           () => {}
         );
@@ -106,10 +106,10 @@
 
     function buscarManual() {
       const cpf = document.getElementById('cpfInput').value.trim();
-      if (cpf) executarConsulta(cpf);
+      if (cpf) executarConsulta(cpf, 'MANUAL');
     }
 
-    function consultarViaJSONP(cpf) {
+    function consultarViaJSONP(cpf, origem) {
       return new Promise((resolve, reject) => {
         const cbName = 'cb_' + Date.now() + '_' + Math.floor(Math.random() * 10000);
         const script = document.createElement('script');
@@ -129,7 +129,7 @@
           resolve(data);
         };
 
-        script.src = `${API_URL}?cpf=${encodeURIComponent(cpf)}&callback=${cbName}`;
+        script.src = `${API_URL}?cpf=${encodeURIComponent(cpf)}&origem=${encodeURIComponent(origem || 'MANUAL')}&callback=${cbName}`;
         script.onerror = () => {
           cleanup();
           reject(new Error('Falha ao carregar script do Apps Script'));
@@ -138,18 +138,19 @@
       });
     }
 
-    async function executarConsulta(cpf) {
+    async function executarConsulta(cpf, origem) {
+      const origemFinal = origem || 'MANUAL';
       const el = document.getElementById('resultado');
       el.innerHTML = '<div class="msg">Consultando planilha...</div>';
       try {
-        const url = `${API_URL}?cpf=${encodeURIComponent(cpf)}`;
+        const url = `${API_URL}?cpf=${encodeURIComponent(cpf)}&origem=${encodeURIComponent(origemFinal)}`;
         const resp = await fetch(url, { method: 'GET', redirect: 'follow' });
         const texto = await resp.text();
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         renderizar(JSON.parse(texto));
       } catch (_) {
         try {
-          const res = await consultarViaJSONP(cpf);
+          const res = await consultarViaJSONP(cpf, origemFinal);
           renderizar(res);
         } catch (err2) {
           el.innerHTML = `<div class="banner" style="background:#B71C1C">Erro na consulta: ${err2.message}</div>`;
@@ -213,7 +214,7 @@
     }
 
     document.getElementById('btnScan').addEventListener('click', iniciarScanner);
-    document.getElementById('btnBuscar').addEventListener('click', buscarManual);
+    document.getElementById('btnBuscar').addEventListener('click', () => buscarManual());
     document.getElementById('cpfInput').addEventListener('keydown', (e) => {
       if (e.key === 'Enter') buscarManual();
     });
