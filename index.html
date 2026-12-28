@@ -1,3 +1,194 @@
-<script>
-const API_URL = 'https://script.google.com/macros/s/AKfycbwLOfNxzdkyw-E1QLdaB7_RVuQWvP4onerDsdnBiCy2IZ1g7cQcsfQV7T8CW4dHWtkatg/exec';
-</script>
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Controle de Treinamentos e Exames</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 0; padding: 16px; background: #f4f6f8; color: #222; }
+    .card { max-width: 520px; margin: auto; background: #fff; padding: 16px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.08); }
+    h2 { margin: 0 0 12px; font-size: 18px; text-align: center; }
+    #reader { width: 100%; margin-bottom: 12px; border-radius: 8px; overflow: hidden; }
+    .busca-manual { display: flex; gap: 8px; margin-bottom: 14px; }
+    .busca-manual input { flex: 1; padding: 10px; font-size: 15px; border: 1px solid #ccc; border-radius: 8px; }
+    .busca-manual button, .btn-scan { padding: 10px 14px; font-size: 14px; border: none; border-radius: 8px; background: #1565C0; color: #fff; cursor: pointer; font-weight: bold; }
+    .btn-scan { width: 100%; margin-bottom: 10px; background: #37474F; }
+    .banner { padding: 14px; border-radius: 10px; color: #fff; text-align: center; font-weight: bold; font-size: 17px; margin: 12px 0; }
+    .dados { font-size: 14px; line-height: 1.5; margin-bottom: 12px; background: #f9fafb; padding: 10px; border-radius: 8px; }
+    .box-vencidos { background: #FFEBEE; border: 1px solid #EF9A9A; border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
+    .box-vencidos h3 { margin: 0 0 6px; font-size: 14px; color: #B71C1C; }
+    .box-vencidos ul { margin: 0; padding-left: 18px; font-size: 13px; color: #7F0000; }
+    .box-vencidos li { margin-bottom: 4px; }
+    .titulo-secao { font-size: 13px; font-weight: bold; color: #555; margin: 12px 0 6px; text-transform: uppercase; }
+    .item { display: flex; justify-content: space-between; align-items: center; padding: 10px; border-radius: 8px; margin-bottom: 8px; border-left: 6px solid; }
+    .item-nome { font-weight: bold; font-size: 14px; }
+    .item-data { font-size: 12px; color: #444; }
+    .badge { font-size: 12px; font-weight: bold; padding: 4px 8px; border-radius: 12px; color: #fff; white-space: nowrap; }
+    .msg { text-align: center; padding: 12px; color: #555; font-size: 14px; line-height: 1.45; }
+    .err-box { background: #FFF3E0; border: 1px solid #FFB74D; color: #E65100; padding: 10px; border-radius: 8px; font-size: 13px; margin-top: 10px; word-break: break-word; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>Controle de Treinamentos e Exames</h2>
+    <button class="btn-scan" id="btnScan" type="button">Abrir / Reiniciar Leitor de QR Code</button>
+    <div id="reader"></div>
+
+    <div class="busca-manual">
+      <input type="text" id="cpfInput" placeholder="Escaneie ou digite o CPF" inputmode="numeric">
+      <button id="btnBuscar" type="button">Buscar</button>
+    </div>
+
+    <div id="resultado"></div>
+    <div id="diagnostico"></div>
+  </div>
+
+  <script>
+    const API_URL = 'https://script.google.com/macros/s/AKfycbwLOfNxzdkyw-E1QLdaB7_RVuQWvP4onerDsdnBiCy2IZ1g7cQcsfQV7T8CW4dHWtkatg/exec';
+    let scanner = null;
+    let libCarregada = false;
+
+    function mostrarDiagnostico(msg) {
+      const d = document.getElementById('diagnostico');
+      if (d) d.innerHTML = `<div class="err-box">${msg}</div>`;
+    }
+
+    window.addEventListener('error', (e) => {
+      mostrarDiagnostico(`Erro JS: ${e.message} (${e.filename || ''}:${e.lineno || ''})`);
+    });
+
+    window.addEventListener('unhandledrejection', (e) => {
+      mostrarDiagnostico(`Promise rejeitada: ${e.reason && e.reason.message ? e.reason.message : e.reason}`);
+    });
+
+    function carregarHtml5QrCode() {
+      return new Promise((resolve, reject) => {
+        if (window.Html5Qrcode) return resolve();
+        const s = document.createElement('script');
+        s.src = 'https://unpkg.com/html5-qrcode';
+        s.async = true;
+        s.onload = () => resolve();
+        s.onerror = () => reject(new Error('Falha ao carregar html5-qrcode via CDN'));
+        document.head.appendChild(s);
+      });
+    }
+
+    async function pararScanner() {
+      if (!scanner) return;
+      try { await scanner.stop(); await scanner.clear(); } catch (_) {}
+      scanner = null;
+    }
+
+    async function iniciarScanner() {
+      const resEl = document.getElementById('resultado');
+      try {
+        if (!libCarregada) {
+          await carregarHtml5QrCode();
+          libCarregada = true;
+        }
+        await pararScanner();
+        scanner = new Html5Qrcode('reader');
+        await scanner.start(
+          { facingMode: 'environment' },
+          { fps: 10, qrbox: { width: 220, height: 220 } },
+          async (textoLido) => {
+            await pararScanner();
+            document.getElementById('cpfInput').value = textoLido;
+            executarConsulta(textoLido);
+          },
+          () => {}
+        );
+      } catch (err) {
+        scanner = null;
+        resEl.innerHTML = `<div class="msg">Falha ao abrir câmera: ${String(err && err.message ? err.message : err)}</div>`;
+      }
+    }
+
+    function buscarManual() {
+      const cpf = document.getElementById('cpfInput').value.trim();
+      if (cpf) executarConsulta(cpf);
+    }
+
+    async function executarConsulta(cpf) {
+      const el = document.getElementById('resultado');
+      el.innerHTML = '<div class="msg">Consultando planilha...</div>';
+      try {
+        const url = `${API_URL}?cpf=${encodeURIComponent(cpf)}`;
+        const resp = await fetch(url, { method: 'GET', redirect: 'follow' });
+        const texto = await resp.text();
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        let res;
+        try {
+          res = JSON.parse(texto);
+        } catch (_) {
+          throw new Error('Resposta não-JSON do Apps Script (verifique permissão "Qualquer pessoa" e implantação /exec).');
+        }
+        renderizar(res);
+      } catch (err) {
+        el.innerHTML = `<div class="banner" style="background:#B71C1C">Erro na consulta: ${err.message}</div>`;
+      }
+    }
+
+    function renderizar(res) {
+      const el = document.getElementById('resultado');
+      if (!res || !res.encontrado) {
+        el.innerHTML = `<div class="banner" style="background:#B71C1C">${(res && res.erro) || 'Registro não encontrado.'}</div>`;
+        return;
+      }
+
+      let html = `
+        <div class="banner" style="background:${res.corGeral}">${res.situacao}</div>
+        <div class="dados">
+          <strong>Nome:</strong> ${res.nome}<br>
+          <strong>CPF:</strong> ${res.cpf}<br>
+          <strong>Função:</strong> ${res.funcao} | <strong>Setor:</strong> ${res.setor}<br>
+          <strong>Empresa:</strong> ${res.empresa} | <strong>Status:</strong> ${res.statusCadastro}
+        </div>
+      `;
+
+      if (res.vencidos && res.vencidos.length > 0) {
+        html += `
+          <div class="box-vencidos">
+            <h3>Treinamentos / Exames Vencidos (${res.vencidos.length})</h3>
+            <ul>
+              ${res.vencidos.map(v =>
+                `<li><strong>${v.nome}</strong> — ${v.emBranco ? 'Em branco (sem data)' : 'Venceu em ' + v.data + ' (há ' + Math.abs(v.dias) + 'd)'}</li>`
+              ).join('')}
+            </ul>
+          </div>
+        `;
+      }
+
+      html += `<div class="titulo-secao">Situação Completa por Prazo</div>`;
+      if (!res.itens || res.itens.length === 0) {
+        html += `<div class="msg">Nenhuma coluna de vencimento aplicável encontrada.</div>`;
+      } else {
+        res.itens.forEach(item => {
+          const textoDias = item.emBranco
+            ? 'Data não preenchida'
+            : item.dias < 0
+              ? `Venceu há ${Math.abs(item.dias)}d`
+              : item.dias === 0 ? 'Vence hoje' : `Faltam ${item.dias}d`;
+
+          html += `
+            <div class="item" style="background:${item.fundo}; border-left-color:${item.cor};">
+              <div>
+                <div class="item-nome">${item.nome}</div>
+                <div class="item-data">${item.emBranco ? 'Status: Em branco' : 'Vence em: ' + item.data} (${textoDias})</div>
+              </div>
+              <span class="badge" style="background:${item.cor}">${item.faixa}</span>
+            </div>
+          `;
+        });
+      }
+      el.innerHTML = html;
+    }
+
+    document.getElementById('btnScan').addEventListener('click', iniciarScanner);
+    document.getElementById('btnBuscar').addEventListener('click', buscarManual);
+    document.getElementById('cpfInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') buscarManual();
+    });
+  </script>
+</body>
+</html>
